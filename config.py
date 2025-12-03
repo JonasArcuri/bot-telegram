@@ -20,7 +20,8 @@ DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///bot.db")
 
 # Server
 WEBHOOK_URL = os.getenv("WEBHOOK_URL", "")
-WEBHOOK_PORT = int(os.getenv("WEBHOOK_PORT", "8443"))
+WEBHOOK_PORT = int(os.getenv("WEBHOOK_PORT", os.getenv("PORT", "5000")))  # Render usa PORT
+TELEGRAM_SECRET_TOKEN = os.getenv("TELEGRAM_SECRET_TOKEN", "")  # Token secreto para webhook do Telegram
 
 # Configurações
 GRACE_PERIOD_DAYS = int(os.getenv("GRACE_PERIOD_DAYS", "3"))

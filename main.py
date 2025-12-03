@@ -80,6 +80,27 @@ def checkout_cancel():
     """Página de cancelamento do checkout"""
     return "<h1>Checkout cancelado</h1><p>Nenhum pagamento foi processado.</p>", 200
 
+@flask_app.route("/webhook/telegram", methods=["POST"])
+def telegram_webhook():
+    """Endpoint para webhooks do Telegram"""
+    try:
+        # Verificar secret_token se configurado
+        if config.TELEGRAM_SECRET_TOKEN:
+            secret_token = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+            if secret_token != config.TELEGRAM_SECRET_TOKEN:
+                logger.warning("Webhook do Telegram com secret_token inválido")
+                return jsonify({"error": "Token inválido"}), 401
+        
+        # Processar update do Telegram
+        update = Update.de_json(request.get_json(), application.bot)
+        application.process_update(update)
+        return jsonify({"ok": True}), 200
+    except Exception as e:
+        logger.error(f"Erro no webhook do Telegram: {e}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 400
+
 @flask_app.route("/health", methods=["GET"])
 def health_check():
     """Health check"""
@@ -131,27 +152,62 @@ def run_bot():
     application.post_init = post_init
     application.post_shutdown = post_shutdown
     
-    # Iniciar bot
-    # Para desenvolvimento, sempre usar polling
-    # Webhook só deve ser usado em produção com configuração adequada
-    # O webhook do Telegram requer secret_token e configuração no Telegram
-    logger.info("Iniciando bot em modo polling (desenvolvimento)...")
-    logger.info("💡 Para usar webhook em produção, configure secret_token e webhook no Telegram")
-    application.run_polling(
-        allowed_updates=Update.ALL_TYPES,
-        drop_pending_updates=True
-    )
+    # Verificar se deve usar webhook (produção) ou polling (desenvolvimento)
+    if config.WEBHOOK_URL:
+        # Modo webhook (produção) - Flask como servidor principal
+        webhook_url = f"{config.WEBHOOK_URL}/webhook/telegram"
+        logger.info(f"🌐 Modo Webhook (Produção)")
+        logger.info(f"📋 URL: {webhook_url}")
+        logger.info(f"🔌 Porta: {config.WEBHOOK_PORT}")
+        
+        # Configurar webhook no Telegram (opcional - pode ser feito manualmente)
+        try:
+            import requests
+            webhook_data = {
+                "url": webhook_url,
+                "allowed_updates": ["message", "callback_query", "chat_join_request"]
+            }
+            if config.TELEGRAM_SECRET_TOKEN:
+                webhook_data["secret_token"] = config.TELEGRAM_SECRET_TOKEN
+            
+            response = requests.post(
+                f"https://api.telegram.org/bot{config.TELEGRAM_BOT_TOKEN}/setWebhook",
+                json=webhook_data,
+                timeout=10
+            )
+            if response.status_code == 200 and response.json().get("ok"):
+                logger.info("✅ Webhook do Telegram configurado automaticamente")
+            else:
+                logger.warning(f"⚠️  Não foi possível configurar webhook automaticamente")
+                logger.info("💡 Execute: python setup_webhook.py para configurar manualmente")
+        except Exception as e:
+            logger.warning(f"⚠️  Erro ao configurar webhook automaticamente: {e}")
+            logger.info("💡 Execute: python setup_webhook.py para configurar manualmente")
+        
+        # Iniciar Flask como servidor principal (webhook do Telegram e Asaas)
+        logger.info("✅ Bot em modo webhook - Flask servindo requisições...")
+        flask_app.run(host="0.0.0.0", port=config.WEBHOOK_PORT, debug=False, use_reloader=False)
+    else:
+        # Modo polling (desenvolvimento)
+        logger.info("🔄 Iniciando bot em modo polling (desenvolvimento)...")
+        logger.info("💡 Para usar webhook em produção, configure WEBHOOK_URL no .env")
+        
+        # Executar Flask em thread separada para webhooks do Asaas
+        import threading
+        flask_thread = threading.Thread(
+            target=lambda: flask_app.run(host="0.0.0.0", port=5000, debug=False),
+            daemon=True
+        )
+        flask_thread.start()
+        logger.info("🌐 Flask rodando na porta 5000 para webhooks do Asaas")
+        
+        application.run_polling(
+            allowed_updates=Update.ALL_TYPES,
+            drop_pending_updates=True
+        )
 
 if __name__ == "__main__":
-    # Executar Flask em thread separada
-    import threading
-    
-    flask_thread = threading.Thread(
-        target=lambda: flask_app.run(host="0.0.0.0", port=5000, debug=False),
-        daemon=True
-    )
-    flask_thread.start()
-    
-    # Executar bot
+    # Executar bot (webhook ou polling)
+    # O Flask é iniciado dentro de run_bot() conforme necessário
     run_bot()
 
