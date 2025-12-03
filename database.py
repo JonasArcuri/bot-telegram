@@ -37,7 +37,31 @@ class Subscription(Base):
 
 # Inicialização do banco
 engine = create_engine(config.DATABASE_URL, echo=False)
-Base.metadata.create_all(engine)
+
+# Criar tabelas apenas quando necessário (não na importação)
+def init_database():
+    """Inicializa o banco de dados criando as tabelas se não existirem"""
+    try:
+        Base.metadata.create_all(engine)
+        print("✅ Banco de dados inicializado com sucesso")
+        return True
+    except Exception as e:
+        error_msg = str(e).lower()
+        print(f"❌ Erro ao inicializar banco de dados: {e}")
+        print("\n💡 Verifique:")
+        print("   1. Se a URL do banco está correta no .env")
+        print("   2. Se o banco Supabase está ativo (não pausado)")
+        print("      → Acesse: https://supabase.com/dashboard e clique em 'Resume' se pausado")
+        print("   3. Se há conexão com a internet")
+        print("   4. Para usar SQLite temporariamente, altere no .env:")
+        print("      DATABASE_URL=sqlite:///bot.db")
+        
+        # Se for erro de conexão (não crítico), permitir continuar com SQLite
+        if "could not translate host name" in error_msg or "name or service not known" in error_msg:
+            print("\n⚠️  Banco Supabase não acessível. Use SQLite temporariamente ou reative o banco no Supabase.")
+            raise ConnectionError("Banco de dados não acessível. Verifique se está ativo no Supabase.")
+        raise
+
 SessionLocal = sessionmaker(bind=engine)
 
 def get_db():

@@ -88,12 +88,27 @@ def handle_payment_confirmed(payment):
         user = get_user_by_asaas_customer(customer_id)
         if user and bot_instance:
             try:
-                bot_instance.send_message(
-                    chat_id=user.telegram_id,
-                    text="✅ Pagamento confirmado! Sua assinatura está ativa."
+                # Montar mensagem com link do grupo
+                if config.TELEGRAM_GROUP_LINK:
+                    group_link = config.TELEGRAM_GROUP_LINK
+                else:
+                    group_link = f"https://t.me/c/{str(config.TELEGRAM_GROUP_ID)[4:]}" if str(config.TELEGRAM_GROUP_ID).startswith("-100") else f"https://t.me/{config.TELEGRAM_GROUP_ID}"
+                
+                message = (
+                    "✅ Pagamento confirmado!\n\n"
+                    "Sua assinatura está ativa!\n\n"
+                    f"Clique no link abaixo para acessar o grupo privado:\n\n"
+                    f"{group_link}"
                 )
-            except:
-                pass
+                
+                import asyncio
+                loop = asyncio.get_event_loop()
+                if loop.is_running():
+                    asyncio.create_task(bot_instance.send_message(chat_id=user.telegram_id, text=message))
+                else:
+                    loop.run_until_complete(bot_instance.send_message(chat_id=user.telegram_id, text=message))
+            except Exception as e:
+                print(f"Erro ao notificar usuário {user.telegram_id}: {e}")
     except Exception as e:
         print(f"Erro ao processar payment_confirmed: {e}")
 

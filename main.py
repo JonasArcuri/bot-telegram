@@ -3,7 +3,10 @@ from telegram import Update
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ChatJoinRequestHandler, ConversationHandler, MessageHandler, filters
 from flask import Flask, request, jsonify
 import config
-from bot_handlers import start_command, chat_join_request, button_callback, copy_pix_callback, ASKING_CPF, handle_cpf_input, cancel
+from bot_handlers import (
+    start_command, chat_join_request, button_callback, copy_pix_callback,
+    ASKING_CPF, handle_cpf_input, cancel, status_command, minha_conta_command, ajuda_command
+)
 from webhook_handler import handle_asaas_webhook, set_bot_instance as set_webhook_bot, verify_asaas_webhook
 from cron_jobs import setup_cron_jobs, set_bot_instance as set_cron_bot
 from payment_checker import setup_payment_checker, set_bot_instance as set_payment_bot
@@ -21,6 +24,12 @@ application = Application.builder().token(config.TELEGRAM_BOT_TOKEN).build()
 
 # Registrar handlers
 application.add_handler(CommandHandler("start", start_command))
+application.add_handler(CommandHandler("status", status_command))
+application.add_handler(CommandHandler("assinatura", status_command))  # Alias
+application.add_handler(CommandHandler("minhaconta", minha_conta_command))
+application.add_handler(CommandHandler("info", minha_conta_command))  # Alias
+application.add_handler(CommandHandler("ajuda", ajuda_command))
+application.add_handler(CommandHandler("help", ajuda_command))  # Alias
 
 # Handler de conversa para CPF/CNPJ
 cpf_conversation = ConversationHandler(
@@ -81,6 +90,22 @@ async def post_init(app: Application):
     # Validar configurações
     config.validate_config()
     
+    # Inicializar banco de dados
+    from database import init_database
+    try:
+        init_database()
+    except ConnectionError as e:
+        logger.error(f"❌ Erro de conexão com banco de dados: {e}")
+        logger.error("💡 Soluções:")
+        logger.error("   1. Reative o banco no Supabase: https://supabase.com/dashboard")
+        logger.error("   2. OU use SQLite temporariamente: altere DATABASE_URL=sqlite:///bot.db no .env")
+        logger.error("   3. Execute: python test_db_connection.py para testar")
+        raise
+    except Exception as e:
+        logger.error(f"❌ Erro ao inicializar banco de dados: {e}")
+        logger.error("💡 Execute: python test_db_connection.py para diagnosticar")
+        raise
+    
     # Definir instância do bot para webhooks, cron jobs e verificação de pagamentos
     set_webhook_bot(app.bot)
     set_cron_bot(app.bot)
@@ -92,8 +117,13 @@ async def post_init(app: Application):
 
 async def post_shutdown(app: Application):
     """Limpeza no shutdown"""
-    scheduler.shutdown()
-    logger.info("Scheduler encerrado")
+    try:
+        if scheduler.running:
+            scheduler.shutdown()
+            logger.info("Scheduler encerrado")
+    except Exception as e:
+        # Ignorar erros no shutdown se o scheduler não foi inicializado corretamente
+        logger.debug(f"Erro ao encerrar scheduler (pode ser ignorado): {e}")
 
 def run_bot():
     """Executa o bot"""

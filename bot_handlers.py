@@ -2,8 +2,9 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes, ConversationHandler, MessageHandler, filters
 import config
 import re
+from datetime import datetime
 from database import get_user_by_telegram_id, is_user_subscribed, update_user_cpf
-from asaas_service import create_subscription
+from asaas_service import create_subscription, get_subscription_info
 from pix_service import create_pix_payment, generate_qr_code
 from payment_checker import add_pending_payment
 
@@ -384,4 +385,148 @@ async def chat_join_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 pass
         except Exception as e:
             print(f"Erro ao negar join request: {e}")
+
+async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Comando /status - Mostra status da assinatura"""
+    telegram_id = update.effective_user.id
+    user = get_user_by_telegram_id(telegram_id)
+    
+    if not user:
+        message = (
+            "❌ Você ainda não possui uma conta.\n\n"
+            "Use /start para criar uma conta e assinar um plano."
+        )
+        await update.message.reply_text(message)
+        return
+    
+    if not user.subscription:
+        message = (
+            "❌ Você não possui uma assinatura ativa.\n\n"
+            "Use /start para assinar um plano e acessar o grupo privado."
+        )
+        await update.message.reply_text(message)
+        return
+    
+    sub = user.subscription
+    now = datetime.utcnow()
+    
+    # Status da assinatura
+    status_emoji = {
+        "active": "✅",
+        "canceled": "❌",
+        "past_due": "⚠️",
+        "unpaid": "❌"
+    }
+    status_text = {
+        "active": "Ativa",
+        "canceled": "Cancelada",
+        "past_due": "Em Atraso",
+        "unpaid": "Não Paga"
+    }
+    
+    emoji = status_emoji.get(sub.status, "❓")
+    status = status_text.get(sub.status, sub.status.upper())
+    
+    # Formatar data
+    period_end = sub.current_period_end.strftime("%d/%m/%Y %H:%M") if sub.current_period_end else "N/A"
+    
+    # Verificar se está em carência
+    grace_info = ""
+    if sub.grace_period_until:
+        if sub.grace_period_until > now:
+            days_left = (sub.grace_period_until - now).days
+            grace_info = f"\n\n⚠️ Período de carência: {days_left} dia(s) restante(s)\nVence em: {sub.grace_period_until.strftime('%d/%m/%Y %H:%M')}"
+        else:
+            grace_info = "\n\n❌ Período de carência expirado"
+    
+    # Verificar se está ativa
+    is_active = is_user_subscribed(telegram_id)
+    access_status = "✅ Você tem acesso ao grupo privado" if is_active else "❌ Você não tem acesso ao grupo privado"
+    
+    message = (
+        f"{emoji} Status da Assinatura\n\n"
+        f"📊 Status: {status}\n"
+        f"📅 Vencimento: {period_end}\n"
+        f"{grace_info}\n\n"
+        f"{access_status}\n\n"
+    )
+    
+    # Adicionar informações adicionais se tiver subscription_id
+    if sub.asaas_subscription_id:
+        # Tentar buscar informações atualizadas do Asaas
+        try:
+            asaas_info = get_subscription_info(sub.asaas_subscription_id)
+            if asaas_info:
+                value = asaas_info.get("value", 0)
+                if value:
+                    message += f"💰 Valor: R$ {value:.2f}\n"
+        except:
+            pass
+    
+    # Botão para renovar se cancelada ou vencida
+    if sub.status in ["canceled", "unpaid"] or (sub.current_period_end and sub.current_period_end < now):
+        keyboard = [[InlineKeyboardButton("🔄 Renovar Assinatura", callback_data="plan_monthly")]]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        await update.message.reply_text(message, reply_markup=reply_markup)
+    else:
+        await update.message.reply_text(message)
+
+async def minha_conta_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Comando /minhaconta - Mostra informações da conta"""
+    telegram_id = update.effective_user.id
+    user = get_user_by_telegram_id(telegram_id)
+    
+    if not user:
+        message = (
+            "❌ Você ainda não possui uma conta.\n\n"
+            "Use /start para criar uma conta."
+        )
+        await update.message.reply_text(message)
+        return
+    
+    # Informações básicas
+    name = user.name or "Não informado"
+    cpf_cnpj = user.cpf_cnpj or "Não informado"
+    email = user.email or "Não informado"
+    created_at = user.created_at.strftime("%d/%m/%Y") if user.created_at else "N/A"
+    
+    # Status da assinatura
+    has_subscription = user.subscription is not None
+    is_active = is_user_subscribed(telegram_id)
+    
+    message = (
+        "👤 Minha Conta\n\n"
+        f"📝 Nome: {name}\n"
+        f"🆔 CPF/CNPJ: {cpf_cnpj}\n"
+        f"📧 Email: {email}\n"
+        f"📅 Conta criada em: {created_at}\n\n"
+    )
+    
+    if has_subscription:
+        sub = user.subscription
+        status_emoji = "✅" if is_active else "❌"
+        message += (
+            f"{status_emoji} Assinatura: {'Ativa' if is_active else 'Inativa'}\n"
+            f"📊 Status: {sub.status.upper()}\n"
+        )
+        if sub.current_period_end:
+            message += f"📅 Vencimento: {sub.current_period_end.strftime('%d/%m/%Y %H:%M')}\n"
+    else:
+        message += "❌ Nenhuma assinatura encontrada\n"
+    
+    message += "\n💡 Use /status para ver detalhes da assinatura"
+    
+    await update.message.reply_text(message)
+
+async def ajuda_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Comando /ajuda - Lista comandos disponíveis"""
+    message = (
+        "📚 Comandos Disponíveis\n\n"
+        "/start - Iniciar bot e ver planos\n"
+        "/status - Ver status da sua assinatura\n"
+        "/minhaconta - Ver informações da sua conta\n"
+        "/ajuda - Mostrar esta mensagem de ajuda\n\n"
+        "💡 Dica: Use /start para assinar um plano e acessar o grupo privado!"
+    )
+    await update.message.reply_text(message)
 
